@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tank Warfare: บอสประจัญบาน</title>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: #111; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            user-select: none;
+        }
+        canvas { 
+            display: block; 
+            background: #111; /* สีพื้นฐาน เดี๋ยวเปลี่ยนใน JS */
+        }
+        
+        /* UI Overlay */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex; flex-direction: column; justify-content: space-between;
+        }
+
+        /* Top HUD */
+        .hud {
+            padding: 10px;
+            display: flex; justify-content: space-between; align-items: flex-start;
+        }
+        .panel {
+            background: rgba(0, 0, 0, 0.4);
+            border: 2px solid #555; border-radius: 8px; padding: 10px; color: white;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+        }
+        .hp-bar-container { width: 150px; height: 12px; background: #333; border-radius: 6px; border: 2px solid #222; overflow: hidden; margin-top: 3px;}
+        .hp-bar-fill { height: 100%; background: linear-gradient(90deg, #2ecc71, #27ae60); transition: width 0.2s ease; }
+        
+        .ammo-container { margin-top: 5px; font-size: 12px; font-weight: bold; color: #f39c12; }
+
+        .boss-hp-container { width: 200px; height: 15px; background: #333; border-radius: 8px; border: 2px solid #222; overflow: hidden; margin-top: 3px; display: none;}
+        .boss-hp-fill { height: 100%; background: linear-gradient(90deg, #e74c3c, #c0392b); transition: width 0.2s ease; }
+
+        #minimap-container {
+            width: 180px; height: 180px; background: rgba(0,0,0,0.6);
+            border: 3px solid #7f8c8d; border-radius: 50%; overflow: hidden;
+            position: relative; margin-right: 20px; margin-bottom: 20px;
+            align-self: flex-end;
+        }
+        #minimap { width: 100%; height: 100%; }
+
+        /* Screens */
+        .screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            pointer-events: auto; z-index: 100;
+        }
+        .hidden { display: none !important; }
+        
+        .title { font-size: 60px; font-weight: 900; color: #f39c12; text-shadow: 0 5px 15px rgba(243, 156, 18, 0.5); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 2px;}
+        .subtitle { font-size: 24px; color: #bdc3c7; margin-bottom: 40px; text-align: center;}
+        
+        button {
+            padding: 15px 50px; font-size: 24px; font-weight: bold; font-family: inherit;
+            color: white; background: #e67e22; border: none; border-radius: 5px;
+            cursor: pointer; box-shadow: 0 5px 0 #d35400; transition: all 0.1s;
+        }
+        button:hover { background: #f39c12; transform: translateY(2px); box-shadow: 0 3px 0 #d35400; }
+        button:active { transform: translateY(5px); box-shadow: 0 0 0 #d35400; }
+
+        .victory-text { color: #2ecc71; text-shadow: 0 5px 15px rgba(46, 204, 113, 0.5); }
+        .defeat-text { color: #e74c3c; text-shadow: 0 5px 15px rgba(231, 76, 60, 0.5); }
+        .level-text { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); color: rgba(255,255,255,0.3); font-size: 40px; font-weight: bold; pointer-events: none;}
+
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="level-indicator" class="level-text hidden">LEVEL 1</div>
+
+    <div id="ui-layer" class="hidden">
+        <div class="hud">
+            <div class="panel">
+                <div style="font-size: 12px; font-weight: bold; color: #ecf0f1;">Player HP</div>
+                <div class="hp-bar-container"><div id="player-hp-bar" class="hp-bar-fill" style="width: 100%;"></div></div>
+                <div class="ammo-container">🚀 อาวุธพิเศษ: <span id="special-ammo-count" style="color: white;">0</span> นัด</div>
+                <div style="margin-top: 5px; font-size: 11px; color: #95a5a6;">ศัตรูที่เหลือ: <span id="enemy-count" style="color: white; font-weight: bold;">0</span></div>
+            </div>
+            
+            <div id="boss-panel" class="panel hidden" style="text-align: center; border-color: #e74c3c;">
+                <div style="font-size: 14px; font-weight: bold; color: #e74c3c; text-transform: uppercase; letter-spacing: 1px;">⚠️ Danger: Boss ⚠️</div>
+                <div class="boss-hp-container" style="display: block;"><div id="boss-hp-bar" class="boss-hp-fill" style="width: 100%;"></div></div>
+            </div>
+        </div>
+        
+        <div style="display: flex; justify-content: flex-end;">
+            <div id="minimap-container">
+                <canvas id="minimap"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="start-screen" class="screen">
+        <div class="title">Tank Warfare</div>
+        <div class="subtitle">WASD : เคลื่อนที่รถถัง<br>Mouse : เล็งป้อมปืน<br>Click ซ้าย : ยิงปกติ | Click ขวา : ยิงจรวดระเบิดวงกว้าง<br><br><span style="color: #e74c3c;">กำจัดลูกน้องทั้งหมด เพื่อเรียกบอสออกมา!</span></div>
+        <button onclick="startGame()">START GAME</button>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="game-over-screen" class="screen hidden">
+        <div class="title defeat-text">MISSION FAILED</div>
+        <div class="subtitle">รถถังของคุณถูกทำลาย</div>
+        <div style="display: flex; gap: 20px;">
+            <button onclick="resetGame()">RETRY LEVEL</button>
+            <button style="background: #7f8c8d; box-shadow: 0 5px 0 #34495e;" onclick="exitToMenu()">MAIN MENU</button>
+        </div>
+    </div>
+
+    <!-- Victory Screen -->
+    <div id="victory-screen" class="screen hidden">
+        <div class="title victory-text">MISSION ACCOMPLISHED</div>
+        <div class="subtitle" id="victory-subtitle">คุณกำจัดบอสด่าน 1 ได้สำเร็จ!</div>
+        <div style="display: flex; gap: 20px;">
+            <button id="next-level-btn" onclick="nextLevel()" style="background: #2ecc71; box-shadow: 0 5px 0 #27ae60;">NEXT LEVEL 2</button>
+            <button id="play-again-btn" onclick="resetGame()">REPLAY LEVEL</button>
+            <button style="background: #7f8c8d; box-shadow: 0 5px 0 #34495e;" onclick="exitToMenu()">MAIN MENU</button>
+        </div>
+    </div>
+
+<script>
+    // --- Setup Canvas ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const mCanvas = document.getElementById('minimap');
+    const mCtx = mCanvas.getContext('2d');
+
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        mCanvas.width = 180;
+        mCanvas.height = 180;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // --- Game Constants & State ---
+    let WORLD_SIZE = 3000;
+    let gameState = 'START'; 
+    let animationId;
+    let currentLevel = 1; // ตัวแปรเก็บด่านปัจจุบัน
+    
+    // Arrays for game objects
+    let walls = [];
+    let bullets = [];
+    let particles = [];
+    let enemies = [];
+    let items = [];
+    let bushes = []; // ตัวแปรพุ่มไม้
+    let player;
+    let bossSpawned = false;
+
+    const keys = {};
+    const mouse = { x: canvas.width/2, y: canvas.height/2, isLeftDown: false, isRightDown: false };
+
+    window.addEventListener('contextmenu', e => e.preventDefault());
+    window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; keys[e.code] = true; });
+    window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; keys[e.code] = false; });
+    window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+    window.addEventListener('mousedown', e => { 
+        if(e.button === 0) mouse.isLeftDown = true; 
+        if(e.button === 2) mouse.isRightDown = true; 
+    });
+    window.addEventListener('mouseup', e => { 
+        if(e.button === 0) mouse.isLeftDown = false; 
+        if(e.button === 2) mouse.isRightDown = false; 
+    });
+
+    // --- Utility Functions ---
+    function rectIntersect(r1, r2) {
+        return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+    }
+    function circleRectIntersect(cx, cy, cr, rx, ry, rw, rh) {
+        let testX = cx; let testY = cy;
+        if (cx < rx) testX = rx; else if (cx > rx + rw) testX = rx + rw;
+        if (cy < ry) testY = ry; else if (cy > ry + rh) testY = ry + rh;
+        let distX = cx - testX; let distY = cy - testY;
+        return Math.sqrt((distX*distX) + (distY*distY)) <= cr;
+    }
+
+    // --- Classes ---
+
+    class Particle {
+        constructor(x, y, color, speedScale = 1, sizeScale = 1) {
+            this.x = x; this.y = y; this.color = color;
+            this.size = (Math.random() * 5 + 2) * sizeScale;
+            let angle = Math.random() * Math.PI * 2;
+            let speed = (Math.random() * 5 + 1) * speedScale;
+            this.vx = Math.cos(angle) * speed; this.vy = Math.sin(angle) * speed;
+            this.life = 1.0; this.decay = Math.random() * 0.03 + 0.02;
+        }
+        update() { this.x += this.vx; this.y += this.vy; this.life -= this.decay; }
+        draw(camX, camY) {
+            ctx.globalAlpha = Math.max(0, this.life);
+            ctx.fillStyle = this.color;
+            ctx.beginPath(); ctx.arc(this.x - camX, this.y - camY, this.size, 0, Math.PI*2); ctx.fill();
+            ctx.globalAlpha = 1;
+        }
+    }
+
+    function createExplosion(x, y, color, count = 20, isBig = false) {
+        let speedScale = isBig ? 2 : 1; let sizeScale = isBig ? 2 : 1; let cCount = isBig ? count * 3 : count;
+        for(let i=0; i<cCount; i++) {
+            let pColor = Math.random() > 0.5 ? color : (Math.random() > 0.5 ? '#e67e22' : '#333');
+            particles.push(new Particle(x, y, pColor, speedScale, sizeScale));
+        }
+    }
+
+    function triggerAoE(x, y, radius) {
+        createExplosion(x, y, "#e74c3c", 80, true);
+        
+        let distP = Math.hypot(player.x - x, player.y - y);
+        if (distP < radius) {
+            let dmg = 40 * (1 - distP/radius);
+            player.hp -= dmg; if (player.hp < 0) player.hp = 0;
+            updateHUD();
+            if (player.hp === 0) { createExplosion(player.x, player.y, "#e74c3c", 40, true); gameOver(); }
+        }
+
+        for (let j = enemies.length - 1; j >= 0; j--) {
+            let en = enemies[j];
+            let distE = Math.hypot(en.x - x, en.y - y);
+            if (distE < radius) {
+                let dmg = 150 * (1 - distE/radius);
+                en.hp -= dmg;
+                if (en.hp <= 0) {
+                    createExplosion(en.x, en.y, en.color, en.type === 'boss' ? 100 : 30, en.type === 'boss');
+                    enemies.splice(j, 1);
+                    updateHUD();
+                    if (en.type === 'boss' && currentLevel < 3) setTimeout(victory, 1000);
+                }
+            }
+        }
+    }
+
+    class Bush {
+        constructor(x, y, radius) {
+            this.x = x; this.y = y; this.radius = radius;
+        }
+        draw(camX, camY) {
+            ctx.fillStyle = currentLevel === 3 ? "rgba(154, 160, 36, 0.7)" : "rgba(46, 204, 113, 0.6)"; // สีเหลืองไพรในด่าน 3
+            ctx.beginPath();
+            ctx.arc(this.x - camX, this.y - camY, this.radius, 0, Math.PI*2);
+            ctx.arc(this.x - camX + this.radius*0.3, this.y - camY + this.radius*0.4, this.radius*0.7, 0, Math.PI*2);
+            ctx.arc(this.x - camX - this.radius*0.4, this.y - camY - this.radius*0.2, this.radius*0.8, 0, Math.PI*2);
+            ctx.fill();
+        }
+    }
+
+    class Item {
+        constructor(x, y, type) {
+            this.x = x; this.y = y; this.type = type; this.radius = 15;
+            this.floatOffset = Math.random() * Math.PI * 2;
+        }
+        draw(camX, camY) {
+            let drawY = this.y - camY + Math.sin(Date.now() / 200 + this.floatOffset) * 5;
+            ctx.beginPath(); ctx.arc(this.x - camX, drawY, this.radius, 0, Math.PI * 2);
+            if (this.type === 'health') {
+                ctx.fillStyle = "rgba(46, 204, 113, 0.8)"; ctx.fill();
+                ctx.fillStyle = "white"; ctx.font = "bold 20px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                ctx.fillText("+", this.x - camX, drawY);
+            } else {
+                ctx.fillStyle = "rgba(243, 156, 18, 0.8)"; ctx.fill();
+                ctx.fillStyle = "white"; ctx.font = "bold 16px Arial"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                ctx.fillText("🚀", this.x - camX, drawY);
+            }
+        }
+    }
+
+    class Wall {
+        constructor(x, y, w, h) { this.x = x; this.y = y; this.w = w; this.h = h; }
+        draw(camX, camY) {
+            let baseColor = currentLevel === 2 ? "#5e503f" : (currentLevel === 3 ? "#8b5a2b" : "#7f8c8d");
+            let topColor = currentLevel === 2 ? "#7f6d55" : (currentLevel === 3 ? "#cd853f" : "#95a5a6");
+            let shadowColor = currentLevel === 2 ? "#3a3127" : (currentLevel === 3 ? "#5c3a21" : "#34495e");
+
+            ctx.fillStyle = baseColor;
+            ctx.fillRect(this.x - camX, this.y - camY, this.w, this.h);
+            
+            ctx.fillStyle = topColor;
+            ctx.fillRect(this.x - camX, this.y - camY, this.w, 5);
+            ctx.fillRect(this.x - camX, this.y - camY, 5, this.h);
+            
+            ctx.fillStyle = shadowColor;
+            ctx.fillRect(this.x - camX, this.y - camY + this.h - 5, this.w, 5);
+            ctx.fillRect(this.x - camX + this.w - 5, this.y - camY, 5, this.h);
+        }
+    }
+
+    class Bullet {
+        constructor(x, y, angle, owner, isBoss = false, isExplosive = false, isDestructive = false) {
+            this.x = x; this.y = y; this.angle = angle; this.owner = owner;
+            this.isBoss = isBoss; this.isExplosive = isExplosive; this.isDestructive = isDestructive;
+            
+            if (isExplosive) {
+                this.speed = 10; this.radius = 8; this.damage = 0;
+            } else {
+                this.speed = isBoss ? (currentLevel === 2 ? 10 : 15) : 12; // บอส 2 ยิงช้ากว่านิดหน่อย
+                this.radius = isBoss ? (currentLevel === 2 ? 12 : 6) : 4; // บอส 2 กระสุนใหญ่
+                this.damage = isBoss ? (currentLevel === 2 ? 30 : 20) : (owner === 'player' ? 25 : 5);
+            }
+            this.x += Math.cos(angle) * (isBoss ? 60 : 40);
+            this.y += Math.sin(angle) * (isBoss ? 60 : 40);
+        }
+        update() {
+            this.x += Math.cos(this.angle) * this.speed; this.y += Math.sin(this.angle) * this.speed;
+        }
+        draw(camX, camY) {
+            ctx.beginPath(); ctx.arc(this.x - camX, this.y - camY, this.radius, 0, Math.PI * 2);
+            if (this.isExplosive) ctx.fillStyle = '#f39c12';
+            else if (this.isDestructive) ctx.fillStyle = '#f1c40f'; // กระสุนบอส 2 เหลืองอร่าม
+            else ctx.fillStyle = this.owner === 'player' ? '#f1c40f' : (this.isBoss ? '#c0392b' : '#e67e22');
+            ctx.fill();
+            
+            ctx.beginPath(); ctx.moveTo(this.x - camX, this.y - camY);
+            ctx.lineTo(this.x - camX - Math.cos(this.angle)*15, this.y - camY - Math.sin(this.angle)*15);
+            ctx.strokeStyle = this.isExplosive || this.isDestructive ? "rgba(243, 156, 18, 0.8)" : "rgba(255,255,255,0.5)";
+            ctx.lineWidth = this.radius; ctx.stroke();
+        }
+    }
+
+    class Tank {
+        constructor(x, y, type, bossType = 1) {
+            this.x = x; this.y = y; this.type = type;
+            this.bossType = bossType;
+            
+            if (type === 'player') {
+                this.color = '#5e7d4b'; this.trackColor = '#3e5031'; this.barrelColor = '#4a6339';
+                this.maxHp = 100; this.speed = 5; this.size = 40; this.fireRate = 20; 
+                this.specialAmmo = currentLevel === 3 ? Infinity : 0;
+            } else if (type === 'boss') {
+                if (currentLevel === 1 || (currentLevel === 3 && this.bossType === 1)) {
+                    this.color = '#6c3483'; this.trackColor = '#4a235a'; this.barrelColor = '#5b2c6f'; // ม่วง
+                    this.maxHp = 400; this.speed = 2.5; this.size = 80; this.fireRate = 30; // ลดเลือดลงเหลือ 400
+                } else {
+                    this.color = '#f1c40f'; this.trackColor = '#b7950b'; this.barrelColor = '#d4ac0d'; // เหลือง
+                    this.maxHp = 1200; this.speed = 1.2; this.size = 110; this.fireRate = 120; // เดินช้า ยิงช้า 2 วิ/นัด (120 เฟรม)
+                }
+            } else { 
+                this.color = '#a93226'; this.trackColor = '#7b241c'; this.barrelColor = '#922b21';
+                this.maxHp = 50; this.speed = 1.5; this.size = 40; this.fireRate = 80;
+            }
+            
+            this.hp = this.maxHp; this.bodyAngle = 0; this.turretAngle = 0; this.cooldown = 0;
+            this.w = this.size; this.h = this.size * 0.8;
+            this.isHidden = false; 
+            this.revealTimer = 0; // ตัวนับเวลาเปิดเผยตัวตอนยิงในด่าน 3
+        }
+
+        draw(camX, camY) {
+            let drawX = this.x - camX; let drawY = this.y - camY;
+
+            ctx.save();
+            ctx.translate(drawX, drawY);
+
+            // Draw Body
+            ctx.save();
+            ctx.rotate(this.bodyAngle);
+            ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(-this.w/2 + 5, -this.h/2 + 5, this.w, this.h);
+
+            ctx.fillStyle = this.trackColor;
+            let trackW = this.w * 1.1; let trackH = this.h * 0.25; let trackOffset = this.h * 0.5;
+            
+            ctx.fillRect(-trackW/2, -trackOffset - trackH/2, trackW, trackH);
+            ctx.fillStyle = '#222'; for(let i=0; i<5; i++) { ctx.beginPath(); ctx.arc(-trackW/2 + (trackW/5)*i + trackW/10, -trackOffset, trackH/3, 0, Math.PI*2); ctx.fill(); }
+
+            ctx.fillStyle = this.trackColor; ctx.fillRect(-trackW/2, trackOffset - trackH/2, trackW, trackH);
+            ctx.fillStyle = '#222'; for(let i=0; i<5; i++) { ctx.beginPath(); ctx.arc(-trackW/2 + (trackW/5)*i + trackW/10, trackOffset, trackH/3, 0, Math.PI*2); ctx.fill(); }
+            
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.moveTo(-this.w/2 + 5, -this.h/2); ctx.lineTo(this.w/2 - 5, -this.h/2);
+            ctx.quadraticCurveTo(this.w/2, -this.h/2, this.w/2, -this.h/2 + 5); ctx.lineTo(this.w/2, this.h/2 - 5);
+            ctx.quadraticCurveTo(this.w/2, this.h/2, this.w/2 - 5, this.h/2); ctx.lineTo(-this.w/2 + 5, this.h/2);
+            ctx.quadraticCurveTo(-this.w/2, this.h/2, -this.w/2, this.h/2 - 5); ctx.lineTo(-this.w/2, -this.h/2 + 5);
+            ctx.quadraticCurveTo(-this.w/2, -this.h/2, -this.w/2 + 5, -this.h/2); ctx.fill();
+
+            ctx.fillStyle = "rgba(0,0,0,0.15)"; ctx.fillRect(-this.w/2 + 5, -this.h/2 + 5, this.w/3, this.h - 10);
+            ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fillRect(this.w/4, -this.h/4, this.w/5, this.h/2);
+
+            if(this.type === 'player') {
+                ctx.fillStyle = '#4a6339';
+                ctx.beginPath(); ctx.moveTo(-10,-10); ctx.lineTo(10,-15); ctx.lineTo(5,5); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(5,10); ctx.lineTo(20,5); ctx.lineTo(15,-5); ctx.fill();
+            }
+            
+            ctx.strokeStyle = "rgba(255,255,255,0.1)"; ctx.lineWidth = 1; ctx.stroke();
+            ctx.restore();
+
+            // Draw Turret
+            ctx.save();
+            ctx.rotate(this.turretAngle);
+            ctx.fillStyle = this.barrelColor;
+            let barrelL = this.size * 0.8; let barrelW = this.size * 0.18;
+            ctx.fillRect(0, -barrelW/2, barrelL, barrelW);
+            ctx.fillRect(barrelL, -barrelW*0.8, barrelW*1.2, barrelW*1.6);
+            
+            ctx.fillStyle = this.color;
+            let tSize = this.size * 0.4;
+            ctx.beginPath();
+            ctx.moveTo(tSize, 0); ctx.lineTo(tSize*0.6, tSize*0.7); ctx.lineTo(-tSize*0.8, tSize*0.7); ctx.lineTo(-tSize, 0);
+            ctx.lineTo(-tSize*0.8, -tSize*0.7); ctx.lineTo(tSize*0.6, -tSize*0.7); ctx.closePath(); ctx.fill();
+
+            ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.beginPath(); ctx.arc(0, 0, tSize*0.4, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = "#333"; ctx.fillRect(tSize*0.6, -tSize*0.3, tSize*0.2, tSize*0.2);
+            ctx.strokeStyle = "rgba(255,255,255,0.1)"; ctx.stroke();
+
+            ctx.restore();
+            ctx.restore();
+
+            if (this.type !== 'player' && this.hp > 0 && this.type !== 'boss') {
+                ctx.fillStyle = "#e74c3c"; ctx.fillRect(drawX - 15, drawY - this.size + 10, 30, 3);
+                ctx.fillStyle = "#2ecc71"; ctx.fillRect(drawX - 15, drawY - this.size + 10, 30 * (this.hp/this.maxHp), 3);
+            }
+            
+            // สัญลักษณ์ดวงตาถ้าผู้เล่นแอบอยู่
+            if (this.type === 'player' && this.isHidden && this.revealTimer <= 0) {
+                ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+                ctx.font = "bold 14px Arial";
+                ctx.fillText("👁️ ซ่อนตัว", drawX - 25, drawY - 35);
+            } else if (this.type === 'player' && this.isHidden && this.revealTimer > 0) {
+                ctx.fillStyle = "rgba(231, 76, 60, 0.9)";
+                ctx.font = "bold 14px Arial";
+                ctx.fillText("⚠️ ถูกพบตัว!", drawX - 25, drawY - 35);
+            }
+        }
+
+        update(camX, camY) {
+            if(this.cooldown > 0) this.cooldown--;
+            if(this.revealTimer > 0) this.revealTimer--;
+
+            if (this.type === 'player') {
+                let dx = 0, dy = 0;
+                if(keys['w'] || keys['KeyW'] || keys['ไ']) dy -= 1;
+                if(keys['s'] || keys['KeyS'] || keys['ห']) dy += 1;
+                if(keys['a'] || keys['KeyA'] || keys['ฟ']) dx -= 1;
+                if(keys['d'] || keys['KeyD'] || keys['ก']) dx += 1;
+
+                if (dx !== 0 || dy !== 0) {
+                    let length = Math.sqrt(dx*dx + dy*dy);
+                    dx = (dx/length) * this.speed; dy = (dy/length) * this.speed;
+                    this.bodyAngle = Math.atan2(dy, dx);
+                    this.moveWithCollision(dx, dy);
+                }
+
+                this.turretAngle = Math.atan2((mouse.y + camY) - this.y, (mouse.x + camX) - this.x);
+
+                if(mouse.isLeftDown && this.cooldown <= 0) {
+                    this.shoot(null, false); // คลิกซ้าย ยิงปกติเสมอทุกด่าน
+                }
+                if(mouse.isRightDown && this.cooldown <= 0) {
+                    if (currentLevel === 3) {
+                        this.shoot(null, true); // ด่าน 3 คลิกขวา ยิงจรวดไม่จำกัด
+                    } else if (this.specialAmmo > 0) {
+                        this.shoot(null, true); 
+                        this.specialAmmo--; 
+                        updateHUD();
+                    }
+                }
+            } 
+            else { // AI
+                let distToPlayer = Math.hypot(player.x - this.x, player.y - this.y);
+                let aggroRange = this.type === 'boss' ? 1200 : 700;
+                let attackRange = this.type === 'boss' ? 800 : 500;
+                let stopRange = this.type === 'boss' ? 300 : 200;
+
+                let canSeePlayer = player.hp > 0 && (!player.isHidden || (currentLevel === 3 && player.revealTimer > 0));
+
+                if (distToPlayer < aggroRange && canSeePlayer) {
+                    let targetAngle = Math.atan2(player.y - this.y, player.x - this.x);
+                    this.turretAngle = targetAngle; 
+
+                    if (distToPlayer > stopRange) {
+                        this.bodyAngle = targetAngle;
+                        let dx = Math.cos(this.bodyAngle) * this.speed;
+                        let dy = Math.sin(this.bodyAngle) * this.speed;
+                        this.moveWithCollision(dx, dy);
+                    }
+
+                    if (distToPlayer < attackRange && this.cooldown <= 0) {
+                        let inaccuracy = (Math.random() - 0.5) * 0.2;
+                        this.shoot(this.turretAngle + inaccuracy);
+                        
+                        if(this.type === 'boss') {
+                            if (currentLevel === 1 || (currentLevel === 3 && this.bossType === 1)) { 
+                                setTimeout(() => { if(this.hp > 0) this.shoot(this.turretAngle - 0.3); }, 50);
+                                setTimeout(() => { if(this.hp > 0) this.shoot(this.turretAngle + 0.3); }, 100);
+                                setTimeout(() => { if(this.hp > 0) this.shoot(this.turretAngle - 0.15); }, 150);
+                                setTimeout(() => { if(this.hp > 0) this.shoot(this.turretAngle + 0.15); }, 200);
+                            } else { 
+                                setTimeout(() => { if(this.hp > 0) this.shoot(this.turretAngle - 0.2); }, 150);
+                                setTimeout(() => { if(this.hp > 0) this.shoot(this.turretAngle + 0.2); }, 300);
+                            }
+                        }
+                    }
+                } else {
+                    // ถ้ามองไม่เห็นผู้เล่น (รวมถึงแอบอยู่ในพุ่มไม้) ให้ AI ขับรถลาดตระเวนไปเรื่อยๆ
+                    this.bodyAngle += (Math.random() - 0.5) * 0.1;
+                    this.turretAngle += (Math.random() - 0.5) * 0.05;
+                    this.moveWithCollision(Math.cos(this.bodyAngle) * (this.speed * 0.5), Math.sin(this.bodyAngle) * (this.speed * 0.5));
+                }
+            }
+        }
+
+        moveWithCollision(dx, dy) {
+            let nextX = this.x + dx; let nextY = this.y + dy;
+            let collisionBox = { x: nextX - this.w/2, y: nextY - this.h/2, w: this.w, h: this.h };
+            let hitWall = false;
+
+            if(nextX < this.w/2 || nextX > WORLD_SIZE - this.w/2 || nextY < this.h/2 || nextY > WORLD_SIZE - this.h/2) hitWall = true;
+
+            if(!hitWall) {
+                for(let w of walls) {
+                    if(rectIntersect(collisionBox, w)) { hitWall = true; break; }
+                }
+            }
+
+            if (!hitWall) { this.x = nextX; this.y = nextY; } 
+            else {
+                let boxX = { x: nextX - this.w/2, y: this.y - this.h/2, w: this.w, h: this.h };
+                let hitX = false;
+                for(let w of walls) if(rectIntersect(boxX, w)) hitX = true;
+                if(!hitX && nextX > this.w/2 && nextX < WORLD_SIZE - this.w/2) this.x = nextX;
+
+                let boxY = { x: this.x - this.w/2, y: nextY - this.h/2, w: this.w, h: this.h };
+                let hitY = false;
+                for(let w of walls) if(rectIntersect(boxY, w)) hitY = true;
+                if(!hitY && nextY > this.h/2 && nextY < WORLD_SIZE - this.h/2) this.y = nextY;
+            }
+        }
+
+        shoot(angleOverride = null, isExplosive = false) {
+            let angle = angleOverride !== null ? angleOverride : this.turretAngle;
+            let isBoss = this.type === 'boss';
+            let isDestructive = (isBoss && (currentLevel === 2 || (currentLevel === 3 && this.bossType === 2)));
+            
+            bullets.push(new Bullet(this.x, this.y, angle, this.type, isBoss, isExplosive, isDestructive));
+            createExplosion(this.x + Math.cos(angle)*(this.size*0.8), this.y + Math.sin(angle)*(this.size*0.8), isExplosive ? "#e74c3c" : "#f39c12", 5);
+            this.cooldown = isExplosive ? 40 : this.fireRate; 
+
+            if (currentLevel === 3) this.revealTimer = 120; // เผยตัว 2 วินาทีเมื่อยิงในด่าน 3
+        }
+    }
+
+    // --- Core Game Functions ---
+
+    function generateMap() {
+        walls = [];
+        enemies = [];
+        bullets = [];
+        particles = [];
+        items = [];
+        bushes = [];
+        bossSpawned = false;
+
+        WORLD_SIZE = currentLevel === 3 ? 5000 : 3000;
+        player = new Tank(WORLD_SIZE/2, WORLD_SIZE/2, 'player');
+
+        const gridSize = 300;
+        for (let x = 0; x < WORLD_SIZE; x += gridSize) {
+            for (let y = 0; y < WORLD_SIZE; y += gridSize) {
+                if (Math.abs(x - WORLD_SIZE/2) < 400 && Math.abs(y - WORLD_SIZE/2) < 400) continue;
+
+                let wallChance = currentLevel === 3 ? 0.8 : (currentLevel === 2 ? 0.75 : 0.6);
+                let enemyChance = currentLevel === 3 ? 0 : (currentLevel === 2 ? 0.4 : 0.3); // ด่าน 3 สุ่มเกิดแบบระบุจำนวนแทน
+                let maxEnemies = currentLevel === 2 ? 20 : 15;
+
+                if (Math.random() < wallChance) {
+                    let w = (Math.random() > 0.5) ? 200 : 50;
+                    let h = (w === 50) ? 200 : 50;
+                    walls.push(new Wall(x + 50, y + 50, w, h));
+                }
+                
+                if ((currentLevel === 2 || currentLevel === 3) && Math.random() < 0.5) {
+                    bushes.push(new Bush(x + 100, y + 100, Math.random() * 50 + 60));
+                }
+                
+                if (currentLevel < 3 && Math.random() < enemyChance && enemies.length < maxEnemies) {
+                    enemies.push(new Tank(x + 150, y + 150, 'enemy'));
+                }
+            }
+        }
+        
+        function spawnItems(count, type) {
+            let spawned = 0;
+            while (spawned < count) {
+                let rx = Math.random() * (WORLD_SIZE - 100) + 50;
+                let ry = Math.random() * (WORLD_SIZE - 100) + 50;
+                
+                let inWall = false;
+                for (let w of walls) {
+                    if (rx > w.x - 20 && rx < w.x + w.w + 20 && ry > w.y - 20 && ry < w.y + w.h + 20) { inWall = true; break; }
+                }
+                if (!inWall) { items.push(new Item(rx, ry, type)); spawned++; }
+            }
+        }
+        
+        spawnItems(20, 'health'); 
+        if (currentLevel < 3) spawnItems(10, 'weapon'); // ด่าน 3 ไม่ต้องเก็บอาวุธ
+
+        if (currentLevel === 3) {
+            bossSpawned = true; 
+            document.getElementById('boss-panel').classList.add('hidden'); 
+            
+            function spawnEnemyAvoidWalls(type, bossType = 1) {
+                let rx, ry, inWall, nearPlayer;
+                do {
+                    inWall = false; nearPlayer = false;
+                    rx = Math.random() * (WORLD_SIZE-200) + 100;
+                    ry = Math.random() * (WORLD_SIZE-200) + 100;
+                    
+                    if (Math.hypot(player.x - rx, player.y - ry) < 800) nearPlayer = true;
+
+                    if (!nearPlayer) {
+                        for (let w of walls) {
+                            if (rx > w.x - 80 && rx < w.x + w.w + 80 && ry > w.y - 80 && ry < w.y + w.h + 80) {
+                                inWall = true; break;
+                            }
+                        }
+                    }
+                } while (inWall || nearPlayer);
+                enemies.push(new Tank(rx, ry, type, bossType));
+            }
+
+            for (let i = 0; i < 15; i++) spawnEnemyAvoidWalls('enemy');
+            for (let i = 0; i < 5; i++) spawnEnemyAvoidWalls('boss', 1);
+            for (let i = 0; i < 5; i++) spawnEnemyAvoidWalls('boss', 2);
+        }
+
+        updateHUD();
+    }
+
+    function spawnBoss() {
+        if (currentLevel === 3) return; // ด่าน 3 บอสเกิดไปแล้ว
+        bossSpawned = true;
+        let bx = player.x > WORLD_SIZE/2 ? 500 : WORLD_SIZE - 500;
+        let by = player.y > WORLD_SIZE/2 ? 500 : WORLD_SIZE - 500;
+        
+        let boss = new Tank(bx, by, 'boss');
+        enemies.push(boss);
+        
+        document.getElementById('boss-panel').classList.remove('hidden');
+        createExplosion(bx, by, boss.color, 50, true);
+    }
+
+    function updateHUD() {
+        let hpPct = Math.max(0, (player.hp / player.maxHp) * 100);
+        let hpBar = document.getElementById('player-hp-bar');
+        hpBar.style.width = hpPct + '%';
+        if(hpPct < 30) hpBar.style.background = '#e74c3c';
+        else hpBar.style.background = 'linear-gradient(90deg, #2ecc71, #27ae60)';
+
+        if (currentLevel === 3) {
+            document.getElementById('special-ammo-count').innerText = "∞ (คลิกขวา)";
+        } else {
+            document.getElementById('special-ammo-count').innerText = player.specialAmmo;
+        }
+        
+        let minionCount = currentLevel === 3 ? enemies.length : enemies.filter(e => e.type === 'enemy').length;
+        document.getElementById('enemy-count').innerText = minionCount;
+
+        if (bossSpawned && currentLevel < 3) {
+            let boss = enemies.find(e => e.type === 'boss');
+            if (boss) {
+                let bossHpPct = Math.max(0, (boss.hp / boss.maxHp) * 100);
+                document.getElementById('boss-hp-bar').style.width = bossHpPct + '%';
+            } else {
+                document.getElementById('boss-panel').classList.add('hidden');
+            }
+        }
+    }
+
+    function drawMinimap() {
+        mCtx.fillStyle = currentLevel === 1 ? "#2c3e50" : (currentLevel === 2 ? "#1e4024" : "#c2b280");
+        mCtx.fillRect(0,0,mCanvas.width,mCanvas.height);
+        
+        const scale = mCanvas.width / WORLD_SIZE;
+        
+        mCtx.fillStyle = "rgba(127, 140, 141, 0.5)";
+        walls.forEach(w => mCtx.fillRect(w.x * scale, w.y * scale, w.w * scale, w.h * scale));
+
+        mCtx.fillStyle = "#3498db"; mCtx.beginPath(); mCtx.arc(player.x * scale, player.y * scale, 3, 0, Math.PI*2); mCtx.fill();
+
+        enemies.forEach(en => {
+            mCtx.fillStyle = en.type === 'boss' ? (currentLevel === 1 ? "#8e44ad" : "#f1c40f") : "#e74c3c";
+            let size = en.type === 'boss' ? 5 : 2;
+            mCtx.beginPath(); mCtx.arc(en.x * scale, en.y * scale, size, 0, Math.PI*2); mCtx.fill();
+        });
+        
+        items.forEach(it => {
+            mCtx.fillStyle = it.type === 'health' ? "#2ecc71" : "#f39c12";
+            mCtx.beginPath(); mCtx.arc(it.x * scale, it.y * scale, 3, 0, Math.PI*2); mCtx.fill();
+        });
+    }
+
+    function gameLoop() {
+        if (gameState !== 'PLAYING') return;
+
+        let camX = player.x - canvas.width / 2; let camY = player.y - canvas.height / 2;
+        camX = Math.max(0, Math.min(WORLD_SIZE - canvas.width, camX));
+        camY = Math.max(0, Math.min(WORLD_SIZE - canvas.height, camY));
+
+        // ตรวจสอบการซ่อนตัว (ถ้าอยู่กลางพุ่มไม้เกิน 60%)
+        player.isHidden = false;
+        for (let b of bushes) {
+            if (Math.hypot(player.x - b.x, player.y - b.y) < b.radius) {
+                player.isHidden = true; break;
+            }
+        }
+
+        // ตรวจสอบการซ่อนของศัตรู
+        enemies.forEach(en => {
+            en.isHidden = false;
+            for (let b of bushes) {
+                if (Math.hypot(en.x - b.x, en.y - b.y) < b.radius) {
+                    en.isHidden = true; break;
+                }
+            }
+        });
+
+        player.update(camX, camY);
+
+        if (!bossSpawned && enemies.length === 0 && currentLevel < 3) spawnBoss();
+
+        // เช็คชนะด่าน 3
+        if (currentLevel === 3 && enemies.length === 0 && gameState === 'PLAYING') {
+            setTimeout(victory, 1000);
+            gameState = 'VICTORY_WAIT'; // ป้องกันการเรียกซ้ำ
+        }
+
+        for (let i = items.length - 1; i >= 0; i--) {
+            let it = items[i];
+            if (Math.hypot(player.x - it.x, player.y - it.y) < player.size/2 + it.radius) {
+                if (it.type === 'health') { player.hp = player.maxHp; createExplosion(it.x, it.y, "#2ecc71", 15); } 
+                else if (it.type === 'weapon') { player.specialAmmo += 1; createExplosion(it.x, it.y, "#f39c12", 15); }
+                items.splice(i, 1); updateHUD();
+            }
+        }
+
+        enemies.forEach(en => en.update(camX, camY));
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            let b = bullets[i]; b.update();
+            let hitSomething = false;
+
+            if(b.x < 0 || b.x > WORLD_SIZE || b.y < 0 || b.y > WORLD_SIZE) hitSomething = true;
+
+            if (!hitSomething) {
+                for (let w = walls.length - 1; w >= 0; w--) {
+                    let wall = walls[w];
+                    if (circleRectIntersect(b.x, b.y, b.radius, wall.x, wall.y, wall.w, wall.h)) {
+                        hitSomething = true;
+                        
+                        // ถ้ายิงทะลวงกำแพงได้ (ของบอส 2)
+                        if (b.isDestructive) {
+                            createExplosion(wall.x + wall.w/2, wall.y + wall.h/2, "#7f8c8d", 25);
+                            walls.splice(w, 1); // ลบกำแพงออก
+                        } else if (b.isExplosive) {
+                            triggerAoE(b.x, b.y, 160);
+                        } else {
+                            createExplosion(b.x, b.y, "#95a5a6", 5);
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (!hitSomething && b.owner !== 'player' && Math.hypot(b.x - player.x, b.y - player.y) < player.size/2) {
+                player.hp -= b.damage; hitSomething = true;
+                createExplosion(b.x, b.y, "#e74c3c", 10); updateHUD();
+                if (player.hp <= 0) { createExplosion(player.x, player.y, "#e74c3c", 40, true); gameOver(); }
+            }
+
+            if (!hitSomething && b.owner === 'player') {
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    let en = enemies[j];
+                    if (Math.hypot(b.x - en.x, b.y - en.y) < en.size/2) {
+                        hitSomething = true;
+                        if (b.isExplosive) triggerAoE(b.x, b.y, 160);
+                        else {
+                            en.hp -= b.damage; createExplosion(b.x, b.y, "#f1c40f", 10);
+                            if (en.hp <= 0) {
+                                createExplosion(en.x, en.y, en.color, en.type === 'boss' ? 100 : 30, en.type === 'boss');
+                                enemies.splice(j, 1); updateHUD();
+                                if (en.type === 'boss' && currentLevel < 3) setTimeout(victory, 1000);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+            if (hitSomething && b.isExplosive && (b.x < 0 || b.x > WORLD_SIZE || b.y < 0 || b.y > WORLD_SIZE)) triggerAoE(b.x, b.y, 160);
+            if (hitSomething) bullets.splice(i, 1);
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update(); if (particles[i].life <= 0) particles.splice(i, 1);
+        }
+
+        // --- Drawing ---
+        // เปลี่ยนสีพื้นหลังตามด่าน
+        ctx.fillStyle = currentLevel === 1 ? '#2c3e50' : (currentLevel === 2 ? '#1e4024' : '#c2b280'); 
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.05)"; ctx.lineWidth = 2; ctx.beginPath();
+        let offsetX = camX % 100; let offsetY = camY % 100;
+        for(let x = -offsetX; x < canvas.width; x += 100) { ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); }
+        for(let y = -offsetY; y < canvas.height; y += 100) { ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); }
+        ctx.stroke();
+
+        ctx.strokeStyle = "#e74c3c"; ctx.lineWidth = 5; ctx.strokeRect(-camX, -camY, WORLD_SIZE, WORLD_SIZE);
+
+        walls.forEach(w => w.draw(camX, camY));
+        items.forEach(it => it.draw(camX, camY));
+        
+        // วาดศัตรูที่ไม่ได้ถูกเปิดเผย (ซ่อนในพุ่มไม้)
+        enemies.forEach(en => { if (en.revealTimer <= 0) en.draw(camX, camY); });
+        
+        if (player.hp > 0 && player.revealTimer <= 0) player.draw(camX, camY);
+        
+        bushes.forEach(b => b.draw(camX, camY));
+
+        // วาดคนที่ยิงแล้วถูกเปิดเผย ทับพุ่มไม้
+        enemies.forEach(en => { if (en.revealTimer > 0) en.draw(camX, camY); });
+        if (player.hp > 0 && player.revealTimer > 0) player.draw(camX, camY);
+
+        bullets.forEach(b => b.draw(camX, camY));
+        particles.forEach(p => p.draw(camX, camY));
+
+        drawMinimap();
+
+        animationId = requestAnimationFrame(gameLoop);
+    }
+
+    // --- Screen Management ---
+
+    function hideAllScreens() {
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('game-over-screen').classList.add('hidden');
+        document.getElementById('victory-screen').classList.add('hidden');
+        document.getElementById('ui-layer').classList.add('hidden');
+        document.getElementById('level-indicator').classList.add('hidden');
+    }
+
+    function startGame() {
+        hideAllScreens();
+        document.getElementById('ui-layer').classList.remove('hidden');
+        document.getElementById('boss-panel').classList.add('hidden');
+        
+        document.getElementById('level-indicator').innerText = `LEVEL ${currentLevel}`;
+        document.getElementById('level-indicator').classList.remove('hidden');
+        
+        gameState = 'PLAYING';
+        generateMap();
+        
+        for(let key in keys) keys[key] = false;
+        mouse.isDown = false;
+        
+        if (animationId) cancelAnimationFrame(animationId);
+        gameLoop();
+    }
+
+    function resetGame() {
+        startGame(); // จะเล่นด่านปัจจุบันใหม่
+    }
+    
+    function nextLevel() {
+        if (currentLevel < 3) {
+            currentLevel++;
+            startGame();
+        } else {
+            currentLevel = 1; // กลับไปด่าน 1 หลังจากจบเกม
+            startGame();
+        }
+    }
+
+    function gameOver() {
+        gameState = 'GAMEOVER';
+        setTimeout(() => {
+            document.getElementById('ui-layer').classList.add('hidden');
+            document.getElementById('level-indicator').classList.add('hidden');
+            document.getElementById('game-over-screen').classList.remove('hidden');
+        }, 1500); 
+    }
+
+    function victory() {
+        gameState = 'VICTORY';
+        setTimeout(() => {
+            document.getElementById('ui-layer').classList.add('hidden');
+            document.getElementById('level-indicator').classList.add('hidden');
+            document.getElementById('victory-screen').classList.remove('hidden');
+            
+            // ตั้งค่าปุ่มกดตามระดับ Level
+            if (currentLevel === 1) {
+                document.getElementById('victory-subtitle').innerText = "คุณกำจัดบอสด่าน 1 ได้สำเร็จ!";
+                document.getElementById('next-level-btn').innerText = "NEXT LEVEL 2";
+                document.getElementById('next-level-btn').classList.remove('hidden');
+                document.getElementById('play-again-btn').innerText = "REPLAY LEVEL 1";
+            } else if (currentLevel === 2) {
+                document.getElementById('victory-subtitle').innerText = "คุณกำจัดบอสด่าน 2 ได้สำเร็จ! เตรียมตัวพบกับสงครามเต็มรูปแบบในด่าน 3!";
+                document.getElementById('next-level-btn').innerText = "FINAL BATTLE (LEVEL 3)";
+                document.getElementById('next-level-btn').classList.remove('hidden');
+                document.getElementById('play-again-btn').innerText = "REPLAY LEVEL 2";
+            } else {
+                document.getElementById('victory-subtitle').innerText = "สุดยอด! คุณเคลียร์สมรภูมิทะเลทรายและจบเกมแล้ว!";
+                document.getElementById('next-level-btn').innerText = "PLAY AGAIN (LEVEL 1)";
+                document.getElementById('next-level-btn').classList.remove('hidden');
+                document.getElementById('play-again-btn').innerText = "REPLAY LEVEL 3";
+            }
+        }, 1500);
+    }
+
+    function exitToMenu() {
+        hideAllScreens();
+        document.getElementById('start-screen').classList.remove('hidden');
+        gameState = 'START';
+        currentLevel = 1; // กลับหน้าแรกให้รีเซ็ตกลับเป็นด่าน 1
+        ctx.fillStyle = '#111';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+
+</script>
+</body>
+</html>
